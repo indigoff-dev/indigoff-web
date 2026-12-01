@@ -65,6 +65,12 @@
             add("https://www.googletagmanager.com/gtag/js?id=G-4KE5TSZB8R");
             add("https://www.clarity.ms/tag/zdscazkqc4");
             add("https://connect.facebook.net/en_US/fbevents.js");
+            // GoHighLevel
+            var ghl = d.createElement("script");
+            ghl.async = true;
+            ghl.src = "https://link.msgsndr.com/js/external-tracking.js";
+            ghl.setAttribute("data-tracking-id", "tk_074d5c5383bc47ab859404cbe46cadfd");
+            d.head.appendChild(ghl);
           }
           function idle() {
             if (w.requestIdleCallback) w.requestIdleCallback(load, { timeout: 3000 });
