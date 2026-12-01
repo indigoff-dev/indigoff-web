@@ -134,3 +134,63 @@ test("API contacto: con TURNSTILE_SECRET_KEY exige una ficha válida de Cloudfla
     delete process.env.TURNSTILE_SECRET_KEY;
   }
 });
+
+test("API contacto: crea el contacto en GoHighLevel con etiquetas y nota", async () => {
+  process.env.GHL_API_TOKEN = "ghl-test";
+  const ghl = [];
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (url.includes("leadconnectorhq.com")) {
+      ghl.push({ url, body, auth: init.headers.Authorization });
+      return new Response(JSON.stringify(url.endsWith("/upsert") ? { contact: { id: "c1" } } : {}), { status: 200 });
+    }
+    sent.push({ url, body });
+    return new Response("{}", { status: 200 });
+  };
+  try {
+    const res = await call({ ...VALID, company: "Acme", message: "Necesito una cotización", isRepRequest: true });
+    expect(res.code).toBe(200);
+    expect(sent).toHaveLength(1); // el correo sale igual
+    const [upsert, note] = ghl;
+    expect(upsert.url).toBe("https://services.leadconnectorhq.com/contacts/upsert");
+    expect(upsert.auth).toBe("Bearer ghl-test");
+    expect(upsert.body).toMatchObject({
+      locationId: "WP0LR6VqUsi3dUJsaMKa",
+      email: "ana@example.com",
+      firstName: "Ana",
+      lastName: "López",
+      companyName: "Acme",
+      tags: ["web-contacto", "send-to-rep"],
+    });
+    expect(note.url).toBe("https://services.leadconnectorhq.com/contacts/c1/notes");
+    expect(note.body.body).toContain("Necesito una cotización");
+  } finally {
+    delete process.env.GHL_API_TOKEN;
+  }
+});
+
+test("API contacto: si GoHighLevel falla, el formulario funciona igual; sin token no se llama", async () => {
+  process.env.GHL_API_TOKEN = "ghl-test";
+  const realError = console.error;
+  console.error = () => {};
+  let ghlCalls = 0;
+  globalThis.fetch = async (url, init) => {
+    if (url.includes("leadconnectorhq.com")) {
+      ghlCalls++;
+      return new Response("{}", { status: 500 });
+    }
+    sent.push({ url, body: JSON.parse(init.body) });
+    return new Response("{}", { status: 200 });
+  };
+  try {
+    expect((await call(VALID)).code).toBe(200);
+    expect(sent).toHaveLength(1);
+    expect(ghlCalls).toBe(1);
+    delete process.env.GHL_API_TOKEN;
+    expect((await call(VALID)).code).toBe(200);
+    expect(ghlCalls).toBe(1);
+  } finally {
+    console.error = realError;
+    delete process.env.GHL_API_TOKEN;
+  }
+});
