@@ -3,6 +3,7 @@
 //   1. Guarda al suscriptor en una Audience (lista de contactos), si RESEND_AUDIENCE_ID está configurada
 //   2. Notificación a los admins (NEWSLETTER_TO o fallback hardcodeado)
 //   3. Bienvenida al suscriptor
+// Y en GoHighLevel crea o actualiza el contacto con la etiqueta "web-newsletter" (ver _ghl.js).
 // La suscripción cuenta como hecha si quedó registrada (en la Audience o en el aviso a los admins); si solo falla
 // la bienvenida se registra en el log y se responde ok, para que el visitante no reintente y duplique avisos.
 //
@@ -13,6 +14,7 @@
 //   NEWSLETTER_TO       admins separados por coma. Por defecto los dos hardcodeados abajo.
 
 import { rateLimited, spamReason, turnstileOk } from "./_spam.js";
+import { ghlUpsert } from "./_ghl.js";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const ADMIN_TO = ["jashua.pena@wrks.com.mx", "info@indigoff.com"];
@@ -154,7 +156,7 @@ export default async function handler(req, res) {
     }).catch((err) => ({ ok: false, status: 0, text: async () => String(err) }));
 
   const audience = process.env.RESEND_AUDIENCE_ID;
-  const [saved, admin, welcome] = await Promise.all([
+  const [saved, admin, welcome, ghl] = await Promise.all([
     audience ? resend(`/audiences/${audience}/contacts`, { email, unsubscribed: false }) : null,
     resend("/emails", {
       from,
@@ -171,6 +173,12 @@ export default async function handler(req, res) {
       text: "Thank you for subscribing. You'll be the first to know about new collections, concepts and projects from Indigoff.\n\nhttps://indigoff.com",
       html: welcomeHtml,
     }),
+    // GoHighLevel (ver _ghl.js): contacto con la etiqueta del newsletter.
+    ghlUpsert({
+      email,
+      tags: ["web-newsletter"],
+      note: `Newsletter signup — indigoff.com (${body.lang === "es" ? "Español" : "English"})`,
+    }),
   ]);
 
   for (const [name, r] of [
@@ -180,6 +188,7 @@ export default async function handler(req, res) {
   ]) {
     if (r && !r.ok) console.error(`[newsletter] Resend ${name}`, r.status, await r.text());
   }
-  if (!saved?.ok && !admin.ok) return res.status(500).json({ error: "send_failed" });
+  // Cuenta como registrada si quedó en la Audience de Resend, en el aviso a admins o en GHL.
+  if (!saved?.ok && !admin.ok && !ghl.ok) return res.status(500).json({ error: "send_failed" });
   return res.status(200).json({ ok: true });
 }

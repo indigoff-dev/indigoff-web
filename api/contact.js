@@ -1,5 +1,7 @@
 // Formulario de contacto: Vercel lo publica como función en POST /api/contact y envía el correo con Resend.
 //
+// También crea o actualiza el contacto en GoHighLevel (ver _ghl.js), en paralelo y sin bloquear el correo.
+//
 // Variables de entorno (Vercel → Settings → Environment Variables):
 //   RESEND_API_KEY  (obligatoria) clave de https://resend.com
 //   CONTACT_FROM    remitente de un dominio verificado en Resend. Por defecto "Indigoff Web <web@indigoff.com>".
@@ -8,6 +10,7 @@
 // Respuestas: 200 { ok: true } · 400 { error: "invalid", fields } · 405 · 500 { error: "not_configured" | "send_failed" }
 
 import { rateLimited, spamReason, turnstileOk } from "./_spam.js";
+import { ghlUpsert } from "./_ghl.js";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const MAX = { name: 100, lastName: 100, phone: 40, email: 200, company: 100, message: 5000 };
@@ -213,18 +216,40 @@ export default async function handler(req, res) {
 </body>
 </html>`;
 
-  const r = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      from: process.env.CONTACT_FROM || "Indigoff Web <web@indigoff.com>",
-      to: (process.env.CONTACT_TO || "info@indigoff.com").split(",").map(s => s.trim()),
-      reply_to: data.email,
-      subject: isRepRequest ? `Rep request — ${fullName}` : `Contact form — ${fullName}`,
-      text,
-      html,
+  // Nota para GHL: el mensaje y el contexto (idioma, representante elegido, lista de productos).
+  const ghlNote = [
+    isRepRequest ? "Rep request from indigoff.com" : "Contact form — indigoff.com",
+    `Language: ${lang}`,
+    repInfo ? `Representative: ${[repInfo.name, repInfo.selectedPlace, repInfo.email].filter(Boolean).join(" · ")}` : null,
+    listItems.length ? `Product list: ${listItems.map((x) => [x.name, x.kind].filter(Boolean).join(" — ")).join(", ")}` : null,
+    data.message ? "\n" + data.message : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const [r] = await Promise.all([
+    fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: process.env.CONTACT_FROM || "Indigoff Web <web@indigoff.com>",
+        to: (process.env.CONTACT_TO || "info@indigoff.com").split(",").map((s) => s.trim()),
+        reply_to: data.email,
+        subject: isRepRequest ? `Rep request — ${fullName}` : `Contact form — ${fullName}`,
+        text,
+        html,
+      }),
     }),
-  });
+    ghlUpsert({
+      email: data.email,
+      firstName: data.name,
+      lastName: data.lastName,
+      phone: data.phone,
+      companyName: data.company,
+      tags: ["web-contacto", isRepRequest ? "send-to-rep" : null, listItems.length ? "lista-de-productos" : null].filter(Boolean),
+      note: ghlNote,
+    }),
+  ]);
   if (!r.ok) {
     console.error("[contact] Resend", r.status, await r.text());
     return res.status(500).json({ error: "send_failed" });

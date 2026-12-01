@@ -98,3 +98,24 @@ test("API newsletter: descarta envíos demasiado rápidos y limita por IP", asyn
   for (let i = 0; i < 3; i++) expect((await call({ email: "ana@example.com" })).code).toBe(200);
   expect((await call({ email: "ana@example.com" })).code).toBe(429);
 });
+
+test("API newsletter: manda el suscriptor a GoHighLevel y cuenta si solo GHL lo registró", async () => {
+  process.env.GHL_API_TOKEN = "ghl-test";
+  const ghl = [];
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (url.includes("leadconnectorhq.com")) {
+      ghl.push({ url, body });
+      return new Response(JSON.stringify({ contact: { id: "c9" } }), { status: 200 });
+    }
+    // Resend falla en todo: la suscripción solo queda en GHL.
+    return new Response("{}", { status: 500 });
+  };
+  try {
+    const res = await call({ email: "ana@example.com", lang: "es" });
+    expect(res.code).toBe(200);
+    expect(ghl[0].body).toMatchObject({ email: "ana@example.com", tags: ["web-newsletter"] });
+  } finally {
+    delete process.env.GHL_API_TOKEN;
+  }
+});
